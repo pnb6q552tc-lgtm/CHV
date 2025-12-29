@@ -1,0 +1,354 @@
+{% extends "base.html" %}
+
+{% block title %}Сотрудники - CRM{% endblock %}
+
+{% block content %}
+<div class="staff-page" x-data="staffData()" x-init="init()">
+    <div class="page-header">
+        <h2>Сотрудники и смены</h2>
+        <div class="action-buttons">
+            <button class="btn btn-primary" @click="showEmployeeModal = true">Добавить сотрудника</button>
+            <button class="btn btn-primary" @click="showShiftModal = true">Добавить смену</button>
+        </div>
+    </div>
+    
+    <!-- Вкладки -->
+    <div class="tabs">
+        <button class="tab-btn" :class="{active: activeTab === 'employees'}" @click="activeTab = 'employees'">Сотрудники</button>
+        <button class="tab-btn" :class="{active: activeTab === 'schedule'}" @click="activeTab = 'schedule'">График смен</button>
+    </div>
+    
+    <!-- Сотрудники -->
+    <div x-show="activeTab === 'employees'">
+        <div class="table-container">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>ФИО</th>
+                        <th>Должность</th>
+                        <th>Телефон</th>
+                        <th>Email</th>
+                        <th>Зарплата</th>
+                        <th>Статус</th>
+                        <th>Действия</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template x-for="employee in employees" :key="employee.id">
+                        <tr>
+                            <td x-text="employee.full_name"></td>
+                            <td x-text="employee.position"></td>
+                            <td x-text="employee.phone || '-'"></td>
+                            <td x-text="employee.email || '-'"></td>
+                            <td x-text="formatCurrency(employee.monthly_salary || employee.hourly_rate || 0)"></td>
+                            <td>
+                                <span class="status-badge" :class="employee.is_active === 'да' ? 'status-open' : ''" 
+                                      x-text="employee.is_active"></span>
+                            </td>
+                            <td>
+                                <button class="btn btn-sm" @click="viewEmployee(employee.id)">Просмотр</button>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    
+    <!-- График смен -->
+    <div x-show="activeTab === 'schedule'">
+        <div class="filters">
+            <select x-model="scheduleFilter.employee_id" @change="loadShifts()">
+                <option value="">Все сотрудники</option>
+                <template x-for="employee in employees" :key="employee.id">
+                    <option :value="employee.id" x-text="employee.full_name"></option>
+                </template>
+            </select>
+            <input type="date" x-model="scheduleFilter.start_date" @change="loadShifts()">
+            <input type="date" x-model="scheduleFilter.end_date" @change="loadShifts()">
+        </div>
+        
+        <div class="table-container">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Дата</th>
+                        <th>Сотрудник</th>
+                        <th>Время</th>
+                        <th>Тип</th>
+                        <th>Действия</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template x-for="shift in shifts" :key="shift.id">
+                        <tr>
+                            <td x-text="formatDate(shift.date)"></td>
+                            <td x-text="shift.employee?.full_name || '-'"></td>
+                            <td x-text="shift.start_time + ' - ' + shift.end_time"></td>
+                            <td x-text="getShiftTypeName(shift.type)"></td>
+                            <td>
+                                <button class="btn btn-sm btn-danger" @click="deleteShift(shift.id)">Удалить</button>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    
+    <!-- Модальное окно добавления сотрудника -->
+    <div x-show="showEmployeeModal" class="modal" @click.away="showEmployeeModal = false">
+        <div class="modal-content" @click.stop>
+            <h3>Добавить сотрудника</h3>
+            <form @submit.prevent="createEmployee()">
+                <div class="form-group">
+                    <label>ФИО</label>
+                    <input type="text" x-model="newEmployee.full_name" required>
+                </div>
+                <div class="form-group">
+                    <label>Должность</label>
+                    <input type="text" x-model="newEmployee.position" required>
+                </div>
+                <div class="form-group">
+                    <label>Телефон</label>
+                    <input type="text" x-model="newEmployee.phone">
+                </div>
+                <div class="form-group">
+                    <label>Email</label>
+                    <input type="email" x-model="newEmployee.email">
+                </div>
+                <div class="form-group">
+                    <label>Дата найма</label>
+                    <input type="date" x-model="newEmployee.hire_date">
+                </div>
+                <div class="form-group">
+                    <label>Месячная зарплата</label>
+                    <input type="number" step="0.01" x-model="newEmployee.monthly_salary">
+                </div>
+                <div class="form-group">
+                    <label>Почасовая ставка</label>
+                    <input type="number" step="0.01" x-model="newEmployee.hourly_rate">
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Создать</button>
+                    <button type="button" class="btn" @click="showEmployeeModal = false">Отмена</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    
+    <!-- Модальное окно добавления смены -->
+    <div x-show="showShiftModal" class="modal" @click.away="showShiftModal = false">
+        <div class="modal-content" @click.stop>
+            <h3>Добавить смену</h3>
+            <form @submit.prevent="createShift()">
+                <div class="form-group">
+                    <label>Сотрудник</label>
+                    <select x-model="newShift.employee_id" required>
+                        <option value="">Выберите сотрудника</option>
+                        <template x-for="employee in employees" :key="employee.id">
+                            <option :value="employee.id" x-text="employee.full_name"></option>
+                        </template>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Дата</label>
+                    <input type="date" x-model="newShift.date" required>
+                </div>
+                <div class="form-group">
+                    <label>Время начала</label>
+                    <input type="time" x-model="newShift.start_time" required>
+                </div>
+                <div class="form-group">
+                    <label>Время окончания</label>
+                    <input type="time" x-model="newShift.end_time" required>
+                </div>
+                <div class="form-group">
+                    <label>Тип смены</label>
+                    <select x-model="newShift.type" required>
+                        <option value="production">Производство</option>
+                        <option value="packing">Упаковка</option>
+                        <option value="delivery">Доставка</option>
+                    </select>
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Создать</button>
+                    <button type="button" class="btn" @click="showShiftModal = false">Отмена</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+function staffData() {
+    return {
+        activeTab: 'employees',
+        employees: [],
+        shifts: [],
+        showEmployeeModal: false,
+        showShiftModal: false,
+        scheduleFilter: {
+            employee_id: '',
+            start_date: '',
+            end_date: ''
+        },
+        newEmployee: {
+            full_name: '',
+            position: '',
+            phone: '',
+            email: '',
+            hire_date: '',
+            monthly_salary: '',
+            hourly_rate: ''
+        },
+        newShift: {
+            employee_id: '',
+            date: '',
+            start_time: '',
+            end_time: '',
+            type: 'production'
+        },
+        
+        async init() {
+            const today = new Date();
+            const weekStart = new Date(today);
+            weekStart.setDate(today.getDate() - today.getDay() + 1);
+            
+            this.scheduleFilter.start_date = weekStart.toISOString().split('T')[0];
+            this.scheduleFilter.end_date = today.toISOString().split('T')[0];
+            
+            await this.loadEmployees();
+            await this.loadShifts();
+        },
+        
+        async loadEmployees() {
+            try {
+                const response = await fetch('/api/staff/employees');
+                this.employees = await response.json();
+            } catch (error) {
+                console.error('Ошибка загрузки сотрудников:', error);
+            }
+        },
+        
+        async loadShifts() {
+            try {
+                const params = new URLSearchParams();
+                if (this.scheduleFilter.employee_id) params.append('employee_id', this.scheduleFilter.employee_id);
+                if (this.scheduleFilter.start_date) params.append('start_date', this.scheduleFilter.start_date);
+                if (this.scheduleFilter.end_date) params.append('end_date', this.scheduleFilter.end_date);
+                
+                const response = await fetch(`/api/staff/shifts?${params}`);
+                this.shifts = await response.json();
+            } catch (error) {
+                console.error('Ошибка загрузки смен:', error);
+            }
+        },
+        
+        async createEmployee() {
+            try {
+                const employeeData = {
+                    full_name: this.newEmployee.full_name,
+                    position: this.newEmployee.position,
+                    phone: this.newEmployee.phone || null,
+                    email: this.newEmployee.email || null,
+                    hire_date: this.newEmployee.hire_date ? new Date(this.newEmployee.hire_date).toISOString() : null,
+                    monthly_salary: this.newEmployee.monthly_salary ? parseFloat(this.newEmployee.monthly_salary) : null,
+                    hourly_rate: this.newEmployee.hourly_rate ? parseFloat(this.newEmployee.hourly_rate) : null,
+                    is_active: "да"
+                };
+                
+                const response = await fetch('/api/staff/employees', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(employeeData)
+                });
+                
+                if (response.ok) {
+                    this.showEmployeeModal = false;
+                    this.newEmployee = {
+                        full_name: '', position: '', phone: '', email: '',
+                        hire_date: '', monthly_salary: '', hourly_rate: ''
+                    };
+                    await this.loadEmployees();
+                    alert('Сотрудник успешно создан!');
+                } else {
+                    const error = await response.json();
+                    alert('Ошибка: ' + (error.detail || 'Не удалось создать сотрудника'));
+                }
+            } catch (error) {
+                console.error('Ошибка создания сотрудника:', error);
+                alert('Ошибка создания сотрудника');
+            }
+        },
+        
+        async createShift() {
+            try {
+                const shiftData = {
+                    ...this.newShift,
+                    date: new Date(this.newShift.date).toISOString()
+                };
+                
+                const response = await fetch('/api/staff/shifts', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(shiftData)
+                });
+                
+                if (response.ok) {
+                    this.showShiftModal = false;
+                    this.newShift = {
+                        employee_id: '', date: '', start_time: '', end_time: '', type: 'production'
+                    };
+                    await this.loadShifts();
+                    alert('Смена успешно создана!');
+                } else {
+                    const error = await response.json();
+                    alert('Ошибка: ' + (error.detail || 'Не удалось создать смену'));
+                }
+            } catch (error) {
+                console.error('Ошибка создания смены:', error);
+                alert('Ошибка создания смены');
+            }
+        },
+        
+        async deleteShift(id) {
+            if (!confirm('Удалить смену?')) return;
+            try {
+                await fetch(`/api/staff/shifts/${id}`, { method: 'DELETE' });
+                await this.loadShifts();
+            } catch (error) {
+                console.error('Ошибка удаления смены:', error);
+            }
+        },
+        
+        viewEmployee(id) {
+            console.log('Просмотр сотрудника:', id);
+        },
+        
+        formatCurrency(amount) {
+            return new Intl.NumberFormat('ru-RU', {
+                style: 'currency',
+                currency: 'RUB',
+                minimumFractionDigits: 0
+            }).format(amount).replace('RUB', '₽');
+        },
+        
+        formatDate(dateStr) {
+            if (!dateStr) return '-';
+            const date = new Date(dateStr);
+            return date.toLocaleDateString('ru-RU');
+        },
+        
+        getShiftTypeName(type) {
+            const names = {
+                'production': 'Производство',
+                'packing': 'Упаковка',
+                'delivery': 'Доставка'
+            };
+            return names[type] || type;
+        }
+    }
+}
+</script>
+{% endblock %}

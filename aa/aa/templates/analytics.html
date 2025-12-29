@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+
+{% block title %}Аналитика - CRM{% endblock %}
+
+{% block content %}
+<div class="analytics-page" x-data="analyticsData()" x-init="loadAnalytics()">
+    <h2>Аналитика</h2>
+    
+    <div class="analytics-section">
+        <h3>ТОП-5 клиентов по объёму заказов</h3>
+        <div class="table-container">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Клиент</th>
+                        <th>Количество заказов</th>
+                        <th>Общая сумма</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template x-for="client in topClients" :key="client.client_id">
+                        <tr>
+                            <td x-text="client.client_name"></td>
+                            <td x-text="client.total_orders"></td>
+                            <td x-text="formatCurrency(client.total_amount)"></td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    
+    <div class="analytics-section">
+        <h3>Динамика заказов</h3>
+        <div class="filters">
+            <label>Период:</label>
+            <input type="date" x-model="startDate" @change="loadDynamics()">
+            <span> - </span>
+            <input type="date" x-model="endDate" @change="loadDynamics()">
+        </div>
+        <div class="table-container">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Дата</th>
+                        <th>Количество заказов</th>
+                        <th>Сумма</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template x-for="stat in orderDynamics" :key="stat.date">
+                        <tr>
+                            <td x-text="formatDate(stat.date)"></td>
+                            <td x-text="stat.orders_count"></td>
+                            <td x-text="formatCurrency(stat.total_amount)"></td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+function analyticsData() {
+    return {
+        topClients: [],
+        orderDynamics: [],
+        startDate: new Date(new Date().setDate(1)).toISOString().split('T')[0],
+        endDate: new Date().toISOString().split('T')[0],
+        async loadAnalytics() {
+            await Promise.all([this.loadTopClients(), this.loadDynamics()]);
+        },
+        async loadTopClients() {
+            try {
+                const response = await fetch('/api/analytics/top-clients?limit=5');
+                this.topClients = await response.json();
+            } catch (error) {
+                console.error('Ошибка загрузки ТОП клиентов:', error);
+            }
+        },
+        async loadDynamics() {
+            try {
+                const url = `/api/analytics/order-dynamics?start_date=${this.startDate}&end_date=${this.endDate}`;
+                const response = await fetch(url);
+                this.orderDynamics = await response.json();
+            } catch (error) {
+                console.error('Ошибка загрузки динамики:', error);
+            }
+        },
+        formatDate(dateStr) {
+            const date = new Date(dateStr);
+            return date.toLocaleDateString('ru-RU');
+        },
+        formatCurrency(amount) {
+            return new Intl.NumberFormat('ru-RU', {
+                style: 'currency',
+                currency: 'RUB'
+            }).format(amount);
+        }
+    }
+}
+</script>
+{% endblock %}
+

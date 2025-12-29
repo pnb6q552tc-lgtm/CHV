@@ -1,0 +1,827 @@
+{% extends "base.html" %}
+
+{% block title %}Финансы - CRM{% endblock %}
+
+{% block content %}
+<div class="finance-page" x-data="financeData()" x-init="init()">
+    <div class="page-header">
+        <h2>Финансовая аналитика</h2>
+        <div class="action-buttons">
+            <button class="btn btn-primary" @click="showTransactionModal = true">Добавить транзакцию</button>
+            <button class="btn btn-primary" @click="exportCSV()">Экспорт в CSV</button>
+        </div>
+    </div>
+    
+    <!-- Вкладки -->
+    <div class="tabs" style="margin-bottom: 2rem;">
+        <button class="tab-btn" :class="{active: activeTab === 'overview'}" @click="activeTab = 'overview'">Обзор</button>
+        <button class="tab-btn" :class="{active: activeTab === 'transactions'}" @click="activeTab = 'transactions'">Транзакции</button>
+        <button class="tab-btn" :class="{active: activeTab === 'debts'}" @click="activeTab = 'debts'">Долги</button>
+        <button class="tab-btn" :class="{active: activeTab === 'salaries'}" @click="activeTab = 'salaries'">Зарплаты</button>
+    </div>
+    
+    <!-- Обзор -->
+    <div x-show="activeTab === 'overview'">
+        <div class="stats-grid">
+            <div class="stat-card">
+                <h3>Доходы</h3>
+                <div class="stat-number" style="color: #27ae60;" x-text="formatCurrency(overview.total_income)"></div>
+            </div>
+            <div class="stat-card">
+                <h3>Расходы</h3>
+                <div class="stat-number" style="color: #e74c3c;" x-text="formatCurrency(overview.total_expenses)"></div>
+            </div>
+            <div class="stat-card">
+                <h3>Баланс</h3>
+                <div class="stat-number" :style="'color: ' + (overview.balance >= 0 ? '#27ae60' : '#e74c3c')" x-text="formatCurrency(overview.balance)"></div>
+            </div>
+            <div class="stat-card" x-show="bankBalance">
+                <h3>Оборот по счёту (Альфа-Банк)</h3>
+                <div style="font-size: 0.9rem;">
+                    <div style="color: #27ae60;">+<span x-text="formatCurrency(bankBalance.income)"></span></div>
+                    <div style="color: #e74c3c;">–<span x-text="formatCurrency(bankBalance.expenses)"></span></div>
+                </div>
+                <button class="btn btn-sm" @click="syncBank()" style="margin-top: 0.5rem;">Синхронизировать</button>
+            </div>
+        </div>
+        
+        <div class="analytics-section">
+            <h3>Период</h3>
+            <div class="filters">
+                <input type="date" x-model="periodStart" @change="loadOverview(); updateChart()">
+                <input type="date" x-model="periodEnd" @change="loadOverview(); updateChart()">
+                <button class="btn btn-sm" @click="setPeriod('month')">Текущий месяц</button>
+                <button class="btn btn-sm" @click="setPeriod('quarter')">Квартал</button>
+            </div>
+        </div>
+        
+        <div class="analytics-section">
+            <h3>Денежный поток (по неделям)</h3>
+            <canvas id="cashFlowChart" style="max-height: 400px;"></canvas>
+        </div>
+    </div>
+    
+    <!-- Транзакции -->
+    <div x-show="activeTab === 'transactions'">
+        <div class="filters">
+            <select x-model="transactionFilters.type" @change="loadTransactions()">
+                <option value="">Все типы</option>
+                <option value="sale">Продажа</option>
+                <option value="expense">Расход</option>
+                <option value="salary">Зарплата</option>
+                <option value="debt_repayment">Погашение долга</option>
+                <option value="debt_received">Получение долга</option>
+                <option value="other">Прочее</option>
+            </select>
+            <input type="text" x-model="transactionFilters.category" placeholder="Категория" @input.debounce.500ms="loadTransactions()">
+            <input type="date" x-model="transactionFilters.start_date" @change="loadTransactions()">
+            <input type="date" x-model="transactionFilters.end_date" @change="loadTransactions()">
+        </div>
+        
+        <div class="table-container">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Дата</th>
+                        <th>Сумма</th>
+                        <th>Тип</th>
+                        <th>Категория</th>
+                        <th>Описание</th>
+                        <th>Действия</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template x-for="transaction in transactions" :key="transaction.id">
+                        <tr>
+                            <td x-text="formatDate(transaction.date)"></td>
+                            <td :style="'color: ' + (transaction.amount >= 0 ? '#27ae60' : '#e74c3c')" 
+                                x-text="formatCurrency(transaction.amount)"></td>
+                            <td x-text="getTransactionTypeName(transaction.type)"></td>
+                            <td x-text="transaction.category"></td>
+                            <td x-text="transaction.description || '-'"></td>
+                            <td>
+                                <button class="btn btn-sm btn-danger" @click="deleteTransaction(transaction.id)">Удалить</button>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    
+    <!-- Долги -->
+    <div x-show="activeTab === 'debts'">
+        <div class="page-header">
+            <h3>Долги</h3>
+            <button class="btn btn-primary" @click="showDebtModal = true">Добавить долг</button>
+        </div>
+        
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 2rem;">
+            <!-- Нам должны -->
+            <div class="analytics-section">
+                <h3>Нам должны</h3>
+                <div class="table-container">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Контрагент</th>
+                                <th>Сумма</th>
+                                <th>Оплачено</th>
+                                <th>Статус</th>
+                                <th>Действия</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template x-for="debt in debtsOwedToUs" :key="debt.id">
+                                <tr>
+                                    <td x-text="debt.counterparty"></td>
+                                    <td x-text="formatCurrency(debt.amount)"></td>
+                                    <td x-text="formatCurrency(debt.paid_amount)"></td>
+                                    <td>
+                                        <span class="status-badge" :class="'status-' + debt.status" x-text="getDebtStatusName(debt.status)"></span>
+                                    </td>
+                                    <td>
+                                        <button class="btn btn-sm" @click="payDebt(debt.id, 'owed_to_us')">Оплатить</button>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            
+            <!-- Мы должны -->
+            <div class="analytics-section">
+                <h3>Мы должны</h3>
+                <div class="table-container">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Контрагент</th>
+                                <th>Сумма</th>
+                                <th>Оплачено</th>
+                                <th>Статус</th>
+                                <th>Действия</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template x-for="debt in debtsWeOwe" :key="debt.id">
+                                <tr>
+                                    <td x-text="debt.counterparty"></td>
+                                    <td x-text="formatCurrency(debt.amount)"></td>
+                                    <td x-text="formatCurrency(debt.paid_amount)"></td>
+                                    <td>
+                                        <span class="status-badge" :class="'status-' + debt.status" x-text="getDebtStatusName(debt.status)"></span>
+                                    </td>
+                                    <td>
+                                        <button class="btn btn-sm" @click="payDebt(debt.id, 'we_owe')">Оплатить</button>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Зарплаты -->
+    <div x-show="activeTab === 'salaries'">
+        <div class="page-header">
+            <h3>Зарплаты</h3>
+            <button class="btn btn-primary" @click="showSalaryModal = true">Начислить зарплату</button>
+        </div>
+        
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 2rem;">
+            <!-- Сотрудники -->
+            <div class="analytics-section">
+                <h3>Сотрудники</h3>
+                <div class="table-container">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>ФИО</th>
+                                <th>Должность</th>
+                                <th>Зарплата</th>
+                                <th>Статус</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template x-for="employee in employees" :key="employee.id">
+                                <tr>
+                                    <td x-text="employee.full_name"></td>
+                                    <td x-text="employee.position"></td>
+                                    <td x-text="formatCurrency(employee.monthly_salary || employee.hourly_rate || 0)"></td>
+                                    <td>
+                                        <span class="status-badge" :class="employee.is_active === 'да' ? 'status-open' : ''" 
+                                              x-text="employee.is_active"></span>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            
+            <!-- История выплат -->
+            <div class="analytics-section">
+                <h3>История выплат</h3>
+                <div class="table-container">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Сотрудник</th>
+                                <th>Период</th>
+                                <th>Сумма</th>
+                                <th>Дата выплаты</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template x-for="payment in salaryPayments" :key="payment.id">
+                                <tr>
+                                    <td x-text="payment.employee?.full_name || '-'"></td>
+                                    <td x-text="formatPeriod(payment.period_start, payment.period_end)"></td>
+                                    <td x-text="formatCurrency(payment.amount)"></td>
+                                    <td x-text="formatDate(payment.paid_at)"></td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Модальное окно добавления транзакции -->
+    <div x-show="showTransactionModal" class="modal" @click.away="showTransactionModal = false">
+        <div class="modal-content" @click.stop>
+            <h3>Добавить транзакцию</h3>
+            <form @submit.prevent="createTransaction()">
+                <div class="form-group">
+                    <label>Дата</label>
+                    <input type="datetime-local" x-model="newTransaction.date" required>
+                </div>
+                <div class="form-group">
+                    <label>Тип</label>
+                    <select x-model="newTransaction.type" required>
+                        <option value="sale">Продажа</option>
+                        <option value="expense">Расход</option>
+                        <option value="salary">Зарплата</option>
+                        <option value="debt_repayment">Погашение долга</option>
+                        <option value="debt_received">Получение долга</option>
+                        <option value="other">Прочее</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Сумма</label>
+                    <input type="number" step="0.01" x-model="newTransaction.amount" required>
+                    <small>Для расходов укажите положительное число, оно будет сохранено как отрицательное</small>
+                </div>
+                <div class="form-group">
+                    <label>Категория</label>
+                    <input type="text" x-model="newTransaction.category" required>
+                </div>
+                <div class="form-group">
+                    <label>Описание</label>
+                    <textarea x-model="newTransaction.description"></textarea>
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Создать</button>
+                    <button type="button" class="btn" @click="showTransactionModal = false">Отмена</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    
+    <!-- Модальное окно добавления долга -->
+    <div x-show="showDebtModal" class="modal" @click.away="showDebtModal = false">
+        <div class="modal-content" @click.stop>
+            <h3>Добавить долг</h3>
+            <form @submit.prevent="createDebt()">
+                <div class="form-group">
+                    <label>Контрагент</label>
+                    <input type="text" x-model="newDebt.counterparty" required>
+                </div>
+                <div class="form-group">
+                    <label>Направление</label>
+                    <select x-model="newDebt.direction" required>
+                        <option value="owed_to_us">Нам должны</option>
+                        <option value="we_owe">Мы должны</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Сумма</label>
+                    <input type="number" step="0.01" x-model="newDebt.amount" required>
+                </div>
+                <div class="form-group">
+                    <label>Срок погашения</label>
+                    <input type="date" x-model="newDebt.due_date">
+                </div>
+                <div class="form-group">
+                    <label>Описание</label>
+                    <textarea x-model="newDebt.description"></textarea>
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Создать</button>
+                    <button type="button" class="btn" @click="showDebtModal = false">Отмена</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    
+    <!-- Модальное окно оплаты долга -->
+    <div x-show="showPayDebtModal" class="modal" @click.away="showPayDebtModal = false">
+        <div class="modal-content" @click.stop>
+            <h3>Оплатить долг</h3>
+            <form @submit.prevent="confirmPayDebt()">
+                <div class="form-group">
+                    <label>Сумма оплаты</label>
+                    <input type="number" step="0.01" x-model="payDebtAmount" required>
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Оплатить</button>
+                    <button type="button" class="btn" @click="showPayDebtModal = false">Отмена</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    
+    <!-- Модальное окно начисления зарплаты -->
+    <div x-show="showSalaryModal" class="modal" @click.away="showSalaryModal = false">
+        <div class="modal-content" @click.stop>
+            <h3>Начислить зарплату</h3>
+            <form @submit.prevent="createSalaryPayment()">
+                <div class="form-group">
+                    <label>Сотрудник</label>
+                    <select x-model="newSalaryPayment.employee_id" required>
+                        <option value="">Выберите сотрудника</option>
+                        <template x-for="employee in employees" :key="employee.id">
+                            <option :value="employee.id" x-text="employee.full_name"></option>
+                        </template>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Сумма</label>
+                    <input type="number" step="0.01" x-model="newSalaryPayment.amount" required>
+                </div>
+                <div class="form-group">
+                    <label>Начало периода</label>
+                    <input type="date" x-model="newSalaryPayment.period_start" required>
+                </div>
+                <div class="form-group">
+                    <label>Конец периода</label>
+                    <input type="date" x-model="newSalaryPayment.period_end" required>
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Начислить</button>
+                    <button type="button" class="btn" @click="showSalaryModal = false">Отмена</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script>
+function financeData() {
+    return {
+        activeTab: 'overview',
+        overview: {
+            total_income: 0,
+            total_expenses: 0,
+            balance: 0
+        },
+        transactions: [],
+        debtsOwedToUs: [],
+        debtsWeOwe: [],
+        employees: [],
+        salaryPayments: [],
+        bankBalance: null,
+        periodStart: '',
+        periodEnd: '',
+        transactionFilters: {
+            type: '',
+            category: '',
+            start_date: '',
+            end_date: ''
+        },
+        showTransactionModal: false,
+        showDebtModal: false,
+        showPayDebtModal: false,
+        showSalaryModal: false,
+        currentDebtId: null,
+        currentDebtDirection: null,
+        payDebtAmount: 0,
+        newTransaction: {
+            date: new Date().toISOString().slice(0, 16),
+            amount: 0,
+            type: 'expense',
+            category: '',
+            description: ''
+        },
+        newDebt: {
+            counterparty: '',
+            direction: 'owed_to_us',
+            amount: 0,
+            due_date: '',
+            description: ''
+        },
+        newSalaryPayment: {
+            employee_id: '',
+            amount: 0,
+            period_start: '',
+            period_end: ''
+        },
+        cashFlowChart: null,
+        
+        async init() {
+            // Устанавливаем текущий месяц по умолчанию
+            const today = new Date();
+            const firstDayOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
+            
+            this.periodStart = firstDayOfMonth.toISOString().split('T')[0];
+            this.periodEnd = today.toISOString().split('T')[0];
+            
+            await this.loadOverview();
+            await this.loadTransactions();
+            await this.loadDebts();
+            await this.loadEmployees();
+            await this.loadSalaryPayments();
+            await this.loadBankBalance();
+            this.initChart();
+        },
+        
+        async loadBankBalance() {
+            try {
+                const params = new URLSearchParams();
+                if (this.periodStart) params.append('start_date', this.periodStart);
+                if (this.periodEnd) params.append('end_date', this.periodEnd);
+                
+                const response = await fetch(`/api/bank/balance?${params}`);
+                if (response.ok) {
+                    this.bankBalance = await response.json();
+                }
+            } catch (error) {
+                console.error('Ошибка загрузки банковского баланса:', error);
+            }
+        },
+        
+        async syncBank() {
+            try {
+                const params = new URLSearchParams();
+                if (this.periodStart) params.append('start_date', this.periodStart);
+                if (this.periodEnd) params.append('end_date', this.periodEnd);
+                
+                const response = await fetch(`/api/bank/sync?${params}`, { method: 'POST' });
+                if (response.ok) {
+                    const result = await response.json();
+                    alert(`Синхронизировано ${result.count} операций`);
+                    await this.loadBankBalance();
+                    await this.loadOverview();
+                    await this.loadTransactions();
+                } else {
+                    const error = await response.json();
+                    alert('Ошибка: ' + (error.detail || 'Не удалось синхронизировать'));
+                }
+            } catch (error) {
+                console.error('Ошибка синхронизации:', error);
+                alert('Ошибка синхронизации');
+            }
+        },
+        
+        async loadOverview() {
+            try {
+                const params = new URLSearchParams();
+                if (this.periodStart) params.append('start_date', this.periodStart);
+                if (this.periodEnd) params.append('end_date', this.periodEnd);
+                
+                const response = await fetch(`/api/finance/overview?${params}`);
+                this.overview = await response.json();
+                await this.updateChart();
+            } catch (error) {
+                console.error('Ошибка загрузки обзора:', error);
+            }
+        },
+        
+        async loadTransactions() {
+            try {
+                const params = new URLSearchParams();
+                if (this.transactionFilters.type) params.append('type', this.transactionFilters.type);
+                if (this.transactionFilters.category) params.append('category', this.transactionFilters.category);
+                if (this.transactionFilters.start_date) params.append('start_date', this.transactionFilters.start_date);
+                if (this.transactionFilters.end_date) params.append('end_date', this.transactionFilters.end_date);
+                
+                const response = await fetch(`/api/finance/transactions?${params}`);
+                this.transactions = await response.json();
+            } catch (error) {
+                console.error('Ошибка загрузки транзакций:', error);
+            }
+        },
+        
+        async loadDebts() {
+            try {
+                const response = await fetch('/api/finance/debts');
+                const debts = await response.json();
+                this.debtsOwedToUs = debts.filter(d => d.direction === 'owed_to_us');
+                this.debtsWeOwe = debts.filter(d => d.direction === 'we_owe');
+            } catch (error) {
+                console.error('Ошибка загрузки долгов:', error);
+            }
+        },
+        
+        async loadEmployees() {
+            try {
+                const response = await fetch('/api/finance/employees');
+                this.employees = await response.json();
+            } catch (error) {
+                console.error('Ошибка загрузки сотрудников:', error);
+            }
+        },
+        
+        async loadSalaryPayments() {
+            try {
+                const response = await fetch('/api/finance/salary-payments');
+                this.salaryPayments = await response.json();
+            } catch (error) {
+                console.error('Ошибка загрузки зарплат:', error);
+            }
+        },
+        
+        async createTransaction() {
+            try {
+                const transactionData = {
+                    ...this.newTransaction,
+                    date: new Date(this.newTransaction.date).toISOString(),
+                    amount: this.newTransaction.type === 'expense' || this.newTransaction.type === 'salary' 
+                        ? -Math.abs(this.newTransaction.amount) 
+                        : Math.abs(this.newTransaction.amount)
+                };
+                
+                const response = await fetch('/api/finance/transactions', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(transactionData)
+                });
+                
+                if (response.ok) {
+                    this.showTransactionModal = false;
+                    this.newTransaction = {
+                        date: new Date().toISOString().slice(0, 16),
+                        amount: 0,
+                        type: 'expense',
+                        category: '',
+                        description: ''
+                    };
+                    await this.loadTransactions();
+                    await this.loadOverview();
+                } else {
+                    const error = await response.json();
+                    alert('Ошибка: ' + (error.detail || 'Не удалось создать транзакцию'));
+                }
+            } catch (error) {
+                console.error('Ошибка создания транзакции:', error);
+                alert('Ошибка создания транзакции');
+            }
+        },
+        
+        async deleteTransaction(id) {
+            if (!confirm('Удалить транзакцию?')) return;
+            try {
+                await fetch(`/api/finance/transactions/${id}`, { method: 'DELETE' });
+                await this.loadTransactions();
+                await this.loadOverview();
+            } catch (error) {
+                console.error('Ошибка удаления транзакции:', error);
+            }
+        },
+        
+        async createDebt() {
+            try {
+                const debtData = {
+                    ...this.newDebt,
+                    due_date: this.newDebt.due_date ? new Date(this.newDebt.due_date).toISOString() : null
+                };
+                
+                const response = await fetch('/api/finance/debts', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(debtData)
+                });
+                
+                if (response.ok) {
+                    this.showDebtModal = false;
+                    this.newDebt = {
+                        counterparty: '',
+                        direction: 'owed_to_us',
+                        amount: 0,
+                        due_date: '',
+                        description: ''
+                    };
+                    await this.loadDebts();
+                } else {
+                    const error = await response.json();
+                    alert('Ошибка: ' + (error.detail || 'Не удалось создать долг'));
+                }
+            } catch (error) {
+                console.error('Ошибка создания долга:', error);
+                alert('Ошибка создания долга');
+            }
+        },
+        
+        payDebt(debtId, direction) {
+            this.currentDebtId = debtId;
+            this.currentDebtDirection = direction;
+            this.showPayDebtModal = true;
+        },
+        
+        async confirmPayDebt() {
+            try {
+                const response = await fetch(`/api/finance/debts/${this.currentDebtId}/pay?amount=${this.payDebtAmount}`, {
+                    method: 'POST'
+                });
+                
+                if (response.ok) {
+                    this.showPayDebtModal = false;
+                    this.payDebtAmount = 0;
+                    await this.loadDebts();
+                    await this.loadTransactions();
+                    await this.loadOverview();
+                } else {
+                    const error = await response.json();
+                    alert('Ошибка: ' + (error.detail || 'Не удалось оплатить долг'));
+                }
+            } catch (error) {
+                console.error('Ошибка оплаты долга:', error);
+                alert('Ошибка оплаты долга');
+            }
+        },
+        
+        async createSalaryPayment() {
+            try {
+                const paymentData = {
+                    ...this.newSalaryPayment,
+                    period_start: new Date(this.newSalaryPayment.period_start).toISOString(),
+                    period_end: new Date(this.newSalaryPayment.period_end).toISOString()
+                };
+                
+                const response = await fetch('/api/finance/salary-payments', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(paymentData)
+                });
+                
+                if (response.ok) {
+                    this.showSalaryModal = false;
+                    this.newSalaryPayment = {
+                        employee_id: '',
+                        amount: 0,
+                        period_start: '',
+                        period_end: ''
+                    };
+                    await this.loadSalaryPayments();
+                    await this.loadTransactions();
+                    await this.loadOverview();
+                } else {
+                    const error = await response.json();
+                    alert('Ошибка: ' + (error.detail || 'Не удалось начислить зарплату'));
+                }
+            } catch (error) {
+                console.error('Ошибка начисления зарплаты:', error);
+                alert('Ошибка начисления зарплаты');
+            }
+        },
+        
+        async exportCSV() {
+            try {
+                const params = new URLSearchParams();
+                if (this.periodStart) params.append('start_date', this.periodStart);
+                if (this.periodEnd) params.append('end_date', this.periodEnd);
+                
+                const response = await fetch(`/api/finance/transactions/export?${params}`);
+                const blob = await response.blob();
+                const url = window.URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `transactions_${new Date().toISOString().split('T')[0]}.csv`;
+                a.click();
+            } catch (error) {
+                console.error('Ошибка экспорта:', error);
+            }
+        },
+        
+        initChart() {
+            const ctx = document.getElementById('cashFlowChart');
+            if (!ctx) return;
+            
+            this.cashFlowChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: [],
+                    datasets: [
+                        {
+                            label: 'Доходы',
+                            data: [],
+                            backgroundColor: '#27ae60'
+                        },
+                        {
+                            label: 'Расходы',
+                            data: [],
+                            backgroundColor: '#e74c3c'
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: true,
+                    scales: {
+                        y: {
+                            beginAtZero: true
+                        }
+                    }
+                }
+            });
+            
+            this.updateChart();
+        },
+        
+        async updateChart() {
+            if (!this.cashFlowChart) return;
+            
+            try {
+                const params = new URLSearchParams();
+                if (this.periodStart) params.append('start_date', this.periodStart);
+                if (this.periodEnd) params.append('end_date', this.periodEnd);
+                
+                const response = await fetch(`/api/finance/cash-flow?${params}`);
+                const data = await response.json();
+                
+                this.cashFlowChart.data.labels = data.map(d => d.week);
+                this.cashFlowChart.data.datasets[0].data = data.map(d => d.income);
+                this.cashFlowChart.data.datasets[1].data = data.map(d => d.expenses);
+                this.cashFlowChart.update();
+            } catch (error) {
+                console.error('Ошибка загрузки графика:', error);
+            }
+        },
+        
+        formatCurrency(amount) {
+            return new Intl.NumberFormat('ru-RU', {
+                style: 'currency',
+                currency: 'RUB',
+                minimumFractionDigits: 0
+            }).format(amount).replace('RUB', '₽');
+        },
+        
+        formatDate(dateStr) {
+            if (!dateStr) return '-';
+            const date = new Date(dateStr);
+            return date.toLocaleDateString('ru-RU');
+        },
+        
+        formatPeriod(start, end) {
+            return `${this.formatDate(start)} - ${this.formatDate(end)}`;
+        },
+        
+        getTransactionTypeName(type) {
+            const names = {
+                'sale': 'Продажа',
+                'expense': 'Расход',
+                'salary': 'Зарплата',
+                'debt_repayment': 'Погашение долга',
+                'debt_received': 'Получение долга',
+                'other': 'Прочее'
+            };
+            return names[type] || type;
+        },
+        
+        getDebtStatusName(status) {
+            const names = {
+                'open': 'Открыт',
+                'partially_paid': 'Частично оплачен',
+                'closed': 'Закрыт'
+            };
+            return names[status] || status;
+        },
+        
+        setPeriod(period) {
+            const today = new Date();
+            let start, end;
+            
+            if (period === 'month') {
+                start = new Date(today.getFullYear(), today.getMonth(), 1);
+                end = today;
+            } else if (period === 'quarter') {
+                const quarter = Math.floor(today.getMonth() / 3);
+                start = new Date(today.getFullYear(), quarter * 3, 1);
+                end = today;
+            }
+            
+            this.periodStart = start.toISOString().split('T')[0];
+            this.periodEnd = end.toISOString().split('T')[0];
+            this.loadOverview();
+        }
+    }
+}
+</script>
+{% endblock %}
+

@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+
+{% block title %}Главная - CRM{% endblock %}
+
+{% block content %}
+<div class="dashboard" x-data="dashboardData()" x-init="loadStats()">
+    <h2>Панель управления</h2>
+    
+    <div class="stats-grid">
+        <div class="stat-card">
+            <h3>Всего клиентов</h3>
+            <p class="stat-number" x-text="stats.clients || 0"></p>
+        </div>
+        <div class="stat-card">
+            <h3>Активных заказов</h3>
+            <p class="stat-number" x-text="stats.activeOrders || 0"></p>
+        </div>
+        <div class="stat-card">
+            <h3>Товаров в каталоге</h3>
+            <p class="stat-number" x-text="stats.products || 0"></p>
+        </div>
+        <div class="stat-card">
+            <h3>Выручка за месяц</h3>
+            <p class="stat-number" x-text="formatCurrency(stats.monthlyRevenue || 0)"></p>
+        </div>
+    </div>
+    
+    <div class="quick-actions">
+        <h3>Быстрые действия</h3>
+        <div class="action-buttons">
+            <a href="/clients" class="btn btn-primary">Добавить клиента</a>
+            <a href="/orders" class="btn btn-primary">Создать заказ</a>
+            <a href="/products" class="btn btn-primary">Добавить товар</a>
+        </div>
+    </div>
+    
+    <div class="recent-orders">
+        <h3>Последние заказы</h3>
+        <div id="recent-orders-list">
+            <p>Загрузка...</p>
+        </div>
+    </div>
+</div>
+
+<script>
+function dashboardData() {
+    return {
+        stats: {
+            clients: 0,
+            activeOrders: 0,
+            products: 0,
+            monthlyRevenue: 0
+        },
+        async loadStats() {
+            try {
+                // Загрузка статистики
+                const [clientsRes, ordersRes, productsRes, analyticsRes] = await Promise.all([
+                    fetch('/api/clients/'),
+                    fetch('/api/orders/'),
+                    fetch('/api/products/'),
+                    fetch('/api/analytics/order-dynamics?start_date=' + 
+                        new Date(new Date().setDate(1)).toISOString().split('T')[0])
+                ]);
+                
+                const clients = await clientsRes.json();
+                const orders = await ordersRes.json();
+                const products = await productsRes.json();
+                const dynamics = await analyticsRes.json();
+                
+                this.stats.clients = clients.length;
+                this.stats.activeOrders = orders.filter(o => o.status !== 'оплачен').length;
+                this.stats.products = products.length;
+                this.stats.monthlyRevenue = dynamics.reduce((sum, d) => sum + d.total_amount, 0);
+                
+                // Загрузка последних заказов
+                const recentOrders = orders.slice(0, 5).sort((a, b) => 
+                    new Date(b.order_date) - new Date(a.order_date)
+                );
+                
+                const ordersHtml = recentOrders.map(order => `
+                    <div class="order-item">
+                        <strong>Заказ #${order.id}</strong> - 
+                        ${order.client.name} - 
+                        ${this.formatCurrency(order.total_amount)} - 
+                        <span class="status-${order.status.replace(/\s/g, '-')}">${order.status}</span>
+                    </div>
+                `).join('');
+                
+                document.getElementById('recent-orders-list').innerHTML = 
+                    ordersHtml || '<p>Нет заказов</p>';
+            } catch (error) {
+                console.error('Ошибка загрузки данных:', error);
+            }
+        },
+        formatCurrency(amount) {
+            return new Intl.NumberFormat('ru-RU', {
+                style: 'currency',
+                currency: 'RUB'
+            }).format(amount);
+        }
+    }
+}
+</script>
+{% endblock %}
+

@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+
+{% block title %}Товары - CRM{% endblock %}
+
+{% block content %}
+<div class="products-page" x-data="productsData()" x-init="loadProducts(); loadCategories()">
+    <div class="page-header">
+        <h2>Каталог товаров</h2>
+        <button class="btn btn-primary" @click="showCreateModal = true">Добавить товар</button>
+    </div>
+    
+    <div class="table-container">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Артикул</th>
+                    <th>Название</th>
+                    <th>Категория</th>
+                    <th>Вес (г)</th>
+                    <th>Цена опт (₽)</th>
+                    <th>Цена розн (₽)</th>
+                    <th>Действия</th>
+                </tr>
+            </thead>
+            <tbody>
+                <template x-for="product in products" :key="product.id">
+                    <tr>
+                        <td x-text="product.article"></td>
+                        <td x-text="product.name"></td>
+                        <td x-text="product.category?.name || '-'"></td>
+                        <td x-text="product.weight_per_unit"></td>
+                        <td x-text="formatCurrency(product.price_wholesale)"></td>
+                        <td x-text="formatCurrency(product.price_retail)"></td>
+                        <td>
+                            <button class="btn btn-sm" @click="editProduct(product)">Редактировать</button>
+                            <button class="btn btn-sm btn-danger" @click="deleteProduct(product.id)">Удалить</button>
+                        </td>
+                    </tr>
+                </template>
+            </tbody>
+        </table>
+    </div>
+    
+    <!-- Модальное окно создания/редактирования товара -->
+    <div x-show="showCreateModal" class="modal" @click.away="showCreateModal = false">
+        <div class="modal-content" @click.stop>
+            <h3 x-text="editingProduct ? 'Редактировать товар' : 'Добавить товар'"></h3>
+            <form @submit.prevent="saveProduct()">
+                <div class="form-group">
+                    <label>Артикул *</label>
+                    <input type="text" x-model="newProduct.article" required>
+                </div>
+                <div class="form-group">
+                    <label>Название *</label>
+                    <input type="text" x-model="newProduct.name" required>
+                </div>
+                <div class="form-group">
+                    <label>Категория *</label>
+                    <select x-model="newProduct.category_id" required>
+                        <option value="">Выберите категорию</option>
+                        <template x-for="cat in categories" :key="cat.id">
+                            <option :value="cat.id" x-text="cat.name"></option>
+                        </template>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Вес за единицу (г) *</label>
+                    <input type="number" x-model="newProduct.weight_per_unit" step="0.1" required>
+                </div>
+                <div class="form-group">
+                    <label>Цена оптовая (₽) *</label>
+                    <input type="number" x-model="newProduct.price_wholesale" step="0.01" required>
+                </div>
+                <div class="form-group">
+                    <label>Цена розничная (₽) *</label>
+                    <input type="number" x-model="newProduct.price_retail" step="0.01" required>
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Сохранить</button>
+                    <button type="button" class="btn" @click="cancelEdit()">Отмена</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+function productsData() {
+    return {
+        products: [],
+        categories: [],
+        showCreateModal: false,
+        editingProduct: null,
+        newProduct: {
+            article: '',
+            name: '',
+            category_id: '',
+            weight_per_unit: 0,
+            price_wholesale: 0,
+            price_retail: 0
+        },
+        async loadProducts() {
+            try {
+                const response = await fetch('/api/products/');
+                this.products = await response.json();
+            } catch (error) {
+                console.error('Ошибка загрузки товаров:', error);
+            }
+        },
+        async loadCategories() {
+            try {
+                const response = await fetch('/api/products/categories');
+                this.categories = await response.json();
+            } catch (error) {
+                console.error('Ошибка загрузки категорий:', error);
+            }
+        },
+        editProduct(product) {
+            this.editingProduct = product;
+            this.newProduct = {
+                article: product.article,
+                name: product.name,
+                category_id: product.category_id,
+                weight_per_unit: product.weight_per_unit,
+                price_wholesale: product.price_wholesale,
+                price_retail: product.price_retail
+            };
+            this.showCreateModal = true;
+        },
+        async saveProduct() {
+            try {
+                const url = this.editingProduct 
+                    ? `/api/products/${this.editingProduct.id}`
+                    : '/api/products/';
+                const method = this.editingProduct ? 'PUT' : 'POST';
+                
+                const response = await fetch(url, {
+                    method: method,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(this.newProduct)
+                });
+                
+                if (response.ok) {
+                    this.cancelEdit();
+                    this.loadProducts();
+                }
+            } catch (error) {
+                console.error('Ошибка сохранения товара:', error);
+            }
+        },
+        cancelEdit() {
+            this.showCreateModal = false;
+            this.editingProduct = null;
+            this.newProduct = {
+                article: '',
+                name: '',
+                category_id: '',
+                weight_per_unit: 0,
+                price_wholesale: 0,
+                price_retail: 0
+            };
+        },
+        async deleteProduct(id) {
+            if (!confirm('Удалить товар?')) return;
+            try {
+                await fetch(`/api/products/${id}`, { method: 'DELETE' });
+                this.loadProducts();
+            } catch (error) {
+                console.error('Ошибка удаления товара:', error);
+            }
+        },
+        formatCurrency(amount) {
+            return new Intl.NumberFormat('ru-RU', {
+                style: 'currency',
+                currency: 'RUB'
+            }).format(amount);
+        }
+    }
+}
+</script>
+{% endblock %}
+

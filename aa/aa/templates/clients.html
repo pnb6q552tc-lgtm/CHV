@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+
+{% block title %}Клиенты - CRM{% endblock %}
+
+{% block content %}
+<div class="clients-page" x-data="clientsData()" x-init="loadClients()">
+    <div class="page-header">
+        <h2>Клиенты</h2>
+        <button class="btn btn-primary" @click="showCreateModal = true">Добавить клиента</button>
+    </div>
+    
+    <div class="table-container">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Название</th>
+                    <th>ИНН</th>
+                    <th>Телефон</th>
+                    <th>Тип</th>
+                    <th>Действия</th>
+                </tr>
+            </thead>
+            <tbody>
+                <template x-for="client in clients" :key="client.id">
+                    <tr>
+                        <td x-text="client.id"></td>
+                        <td x-text="client.name"></td>
+                        <td x-text="client.inn || '-'"></td>
+                        <td x-text="client.phone || '-'"></td>
+                        <td x-text="client.client_type"></td>
+                        <td>
+                            <button class="btn btn-sm" @click="viewClient(client.id)">Просмотр</button>
+                            <button class="btn btn-sm btn-danger" @click="deleteClient(client.id)">Удалить</button>
+                        </td>
+                    </tr>
+                </template>
+            </tbody>
+        </table>
+    </div>
+    
+    <!-- Модальное окно создания клиента -->
+    <div x-show="showCreateModal" class="modal" @click.away="showCreateModal = false">
+        <div class="modal-content" @click.stop>
+            <h3>Добавить клиента</h3>
+            <form @submit.prevent="createClient()">
+                <div class="form-group">
+                    <label>Название / ФИО *</label>
+                    <input type="text" x-model="newClient.name" required>
+                </div>
+                <div class="form-group">
+                    <label>ИНН</label>
+                    <input type="text" x-model="newClient.inn">
+                </div>
+                <div class="form-group">
+                    <label>Телефон</label>
+                    <input type="tel" x-model="newClient.phone">
+                </div>
+                <div class="form-group">
+                    <label>Email</label>
+                    <input type="email" x-model="newClient.email">
+                </div>
+                <div class="form-group">
+                    <label>Адрес</label>
+                    <textarea x-model="newClient.address"></textarea>
+                </div>
+                <div class="form-group">
+                    <label>Тип клиента *</label>
+                    <select x-model="newClient.client_type" required>
+                        <option value="оптовик">Оптовик</option>
+                        <option value="розница">Розница</option>
+                        <option value="интернет-магазин">Интернет-магазин</option>
+                    </select>
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Создать</button>
+                    <button type="button" class="btn" @click="showCreateModal = false">Отмена</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+function clientsData() {
+    return {
+        clients: [],
+        showCreateModal: false,
+        newClient: {
+            name: '',
+            inn: '',
+            phone: '',
+            email: '',
+            address: '',
+            client_type: 'оптовик'
+        },
+        async loadClients() {
+            try {
+                const response = await fetch('/api/clients/');
+                this.clients = await response.json();
+            } catch (error) {
+                console.error('Ошибка загрузки клиентов:', error);
+            }
+        },
+        async createClient() {
+            try {
+                const response = await fetch('/api/clients/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(this.newClient)
+                });
+                if (response.ok) {
+                    this.showCreateModal = false;
+                    this.newClient = {
+                        name: '',
+                        inn: '',
+                        phone: '',
+                        email: '',
+                        address: '',
+                        client_type: 'оптовик'
+                    };
+                    this.loadClients();
+                }
+            } catch (error) {
+                console.error('Ошибка создания клиента:', error);
+            }
+        },
+        async deleteClient(id) {
+            if (!confirm('Удалить клиента?')) return;
+            try {
+                await fetch(`/api/clients/${id}`, { method: 'DELETE' });
+                this.loadClients();
+            } catch (error) {
+                console.error('Ошибка удаления клиента:', error);
+            }
+        },
+        viewClient(id) {
+            // В будущем можно добавить страницу просмотра клиента
+            alert('Просмотр клиента #' + id);
+        }
+    }
+}
+</script>
+{% endblock %}
+

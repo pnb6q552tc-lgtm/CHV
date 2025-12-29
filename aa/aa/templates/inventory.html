@@ -1,0 +1,526 @@
+{% extends "base.html" %}
+
+{% block title %}Склад - CRM{% endblock %}
+
+{% block content %}
+<div class="inventory-page" x-data="inventoryData()" x-init="init()">
+    <div class="page-header">
+        <h2>Склад и сырьё</h2>
+        <div class="action-buttons">
+            <button class="btn btn-primary" @click="showIngredientModal = true">Добавить сырьё</button>
+            <button class="btn btn-primary" @click="showBatchModal = true">Создать партию</button>
+            <button class="btn btn-primary" @click="showMovementModal = true">Движение по складу</button>
+        </div>
+    </div>
+    
+    <!-- Вкладки -->
+    <div class="tabs">
+        <button class="tab-btn" :class="{active: activeTab === 'ingredients'}" @click="activeTab = 'ingredients'">Сырьё</button>
+        <button class="tab-btn" :class="{active: activeTab === 'batches'}" @click="activeTab = 'batches'">Партии</button>
+        <button class="tab-btn" :class="{active: activeTab === 'movements'}" @click="activeTab = 'movements'">Движения</button>
+        <button class="tab-btn" :class="{active: activeTab === 'cost'}" @click="activeTab = 'cost'">Себестоимость</button>
+    </div>
+    
+    <!-- Сырьё -->
+    <div x-show="activeTab === 'ingredients'">
+        <div class="table-container">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Название</th>
+                        <th>Единица</th>
+                        <th>Остаток</th>
+                        <th>Мин. остаток</th>
+                        <th>Цена за ед.</th>
+                        <th>Статус</th>
+                        <th>Действия</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template x-for="ingredient in ingredients" :key="ingredient.id">
+                        <tr :class="{'low-stock': ingredient.current_stock <= ingredient.min_stock}">
+                            <td x-text="ingredient.name"></td>
+                            <td x-text="ingredient.unit"></td>
+                            <td x-text="ingredient.current_stock"></td>
+                            <td x-text="ingredient.min_stock"></td>
+                            <td x-text="formatCurrency(ingredient.price_per_unit || 0)"></td>
+                            <td>
+                                <span class="status-badge" 
+                                      :class="ingredient.current_stock <= ingredient.min_stock ? 'status-partially_paid' : 'status-open'"
+                                      x-text="ingredient.current_stock <= ingredient.min_stock ? 'Низкий остаток' : 'В наличии'"></span>
+                            </td>
+                            <td>
+                                <button class="btn btn-sm" @click="viewIngredient(ingredient.id)">Просмотр</button>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    
+    <!-- Партии -->
+    <div x-show="activeTab === 'batches'">
+        <div class="filters">
+            <select x-model="batchFilter.product_id" @change="loadBatches()">
+                <option value="">Все товары</option>
+                <template x-for="product in products" :key="product.id">
+                    <option :value="product.id" x-text="product.name"></option>
+                </template>
+            </select>
+            <button class="btn btn-sm" @click="loadExpiringBatches()">Истекающие сроки</button>
+        </div>
+        
+        <div class="table-container">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Номер партии</th>
+                        <th>Товар</th>
+                        <th>Дата производства</th>
+                        <th>Срок годности</th>
+                        <th>Количество</th>
+                        <th>Действия</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template x-for="batch in batches" :key="batch.id">
+                        <tr :class="{'expiring': isExpiring(batch.expiry_date)}">
+                            <td x-text="batch.batch_number"></td>
+                            <td x-text="batch.product?.name || '-'"></td>
+                            <td x-text="formatDate(batch.production_date)"></td>
+                            <td x-text="formatDate(batch.expiry_date)"></td>
+                            <td x-text="batch.quantity"></td>
+                            <td>
+                                <button class="btn btn-sm" @click="calculateCost(batch.product_id, batch.id)">Себестоимость</button>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    
+    <!-- Движения -->
+    <div x-show="activeTab === 'movements'">
+        <div class="filters">
+            <select x-model="movementFilter.ingredient_id" @change="loadMovements()">
+                <option value="">Все сырьё</option>
+                <template x-for="ingredient in ingredients" :key="ingredient.id">
+                    <option :value="ingredient.id" x-text="ingredient.name"></option>
+                </template>
+            </select>
+            <input type="date" x-model="movementFilter.start_date" @change="loadMovements()">
+            <input type="date" x-model="movementFilter.end_date" @change="loadMovements()">
+        </div>
+        
+        <div class="table-container">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Дата</th>
+                        <th>Сырьё</th>
+                        <th>Тип</th>
+                        <th>Количество</th>
+                        <th>Описание</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template x-for="movement in movements" :key="movement.id">
+                        <tr>
+                            <td x-text="formatDate(movement.created_at)"></td>
+                            <td x-text="movement.ingredient?.name || '-'"></td>
+                            <td x-text="getMovementTypeName(movement.movement_type)"></td>
+                            <td x-text="movement.quantity"></td>
+                            <td x-text="movement.description || '-'"></td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    
+    <!-- Себестоимость -->
+    <div x-show="activeTab === 'cost'">
+        <div class="analytics-section">
+            <h3>Расчёт себестоимости</h3>
+            <div class="form-group">
+                <label>Товар</label>
+                <select x-model="costCalculation.product_id" @change="calculateCost()">
+                    <option value="">Выберите товар</option>
+                    <template x-for="product in products" :key="product.id">
+                        <option :value="product.id" x-text="product.name"></option>
+                    </template>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Количество</label>
+                <input type="number" x-model="costCalculation.quantity" @input="calculateCost()" value="1" min="1">
+            </div>
+            
+            <div x-show="costResult" class="analytics-section" style="margin-top: 1rem;">
+                <h4>Результат расчёта</h4>
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <h3>Сырьё</h3>
+                        <div class="stat-number" x-text="formatCurrency(costResult.ingredient_costs)"></div>
+                    </div>
+                    <div class="stat-card">
+                        <h3>Труд</h3>
+                        <div class="stat-number" x-text="formatCurrency(costResult.labor_costs)"></div>
+                    </div>
+                    <div class="stat-card">
+                        <h3>Накладные</h3>
+                        <div class="stat-number" x-text="formatCurrency(costResult.overhead_costs)"></div>
+                    </div>
+                    <div class="stat-card">
+                        <h3>Итого за единицу</h3>
+                        <div class="stat-number" x-text="formatCurrency(costResult.cost_per_unit)"></div>
+                    </div>
+                    <div class="stat-card">
+                        <h3>Общая стоимость</h3>
+                        <div class="stat-number" x-text="formatCurrency(costResult.total_cost)"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Модальные окна -->
+    <div x-show="showIngredientModal" class="modal" @click.away="showIngredientModal = false">
+        <div class="modal-content" @click.stop>
+            <h3>Добавить сырьё</h3>
+            <form @submit.prevent="createIngredient()">
+                <div class="form-group">
+                    <label>Название</label>
+                    <input type="text" x-model="newIngredient.name" required>
+                </div>
+                <div class="form-group">
+                    <label>Единица измерения</label>
+                    <select x-model="newIngredient.unit" required>
+                        <option value="кг">кг</option>
+                        <option value="л">л</option>
+                        <option value="шт">шт</option>
+                        <option value="г">г</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Текущий остаток</label>
+                    <input type="number" step="0.01" x-model="newIngredient.current_stock" required>
+                </div>
+                <div class="form-group">
+                    <label>Минимальный остаток</label>
+                    <input type="number" step="0.01" x-model="newIngredient.min_stock" required>
+                </div>
+                <div class="form-group">
+                    <label>Цена за единицу</label>
+                    <input type="number" step="0.01" x-model="newIngredient.price_per_unit">
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Создать</button>
+                    <button type="button" class="btn" @click="showIngredientModal = false">Отмена</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    
+    <div x-show="showBatchModal" class="modal" @click.away="showBatchModal = false">
+        <div class="modal-content" @click.stop>
+            <h3>Создать партию</h3>
+            <form @submit.prevent="createBatch()">
+                <div class="form-group">
+                    <label>Номер партии</label>
+                    <input type="text" x-model="newBatch.batch_number" required>
+                </div>
+                <div class="form-group">
+                    <label>Товар</label>
+                    <select x-model="newBatch.product_id" required>
+                        <option value="">Выберите товар</option>
+                        <template x-for="product in products" :key="product.id">
+                            <option :value="product.id" x-text="product.name"></option>
+                        </template>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Дата производства</label>
+                    <input type="date" x-model="newBatch.production_date" required>
+                </div>
+                <div class="form-group">
+                    <label>Срок годности</label>
+                    <input type="date" x-model="newBatch.expiry_date" required>
+                </div>
+                <div class="form-group">
+                    <label>Количество</label>
+                    <input type="number" x-model="newBatch.quantity" required min="1">
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Создать</button>
+                    <button type="button" class="btn" @click="showBatchModal = false">Отмена</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    
+    <div x-show="showMovementModal" class="modal" @click.away="showMovementModal = false">
+        <div class="modal-content" @click.stop>
+            <h3>Движение по складу</h3>
+            <form @submit.prevent="createMovement()">
+                <div class="form-group">
+                    <label>Сырьё</label>
+                    <select x-model="newMovement.ingredient_id" required>
+                        <option value="">Выберите сырьё</option>
+                        <template x-for="ingredient in ingredients" :key="ingredient.id">
+                            <option :value="ingredient.id" x-text="ingredient.name"></option>
+                        </template>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Тип движения</label>
+                    <select x-model="newMovement.movement_type" required>
+                        <option value="income">Приход</option>
+                        <option value="outgo">Списание</option>
+                        <option value="adjustment">Корректировка</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Количество</label>
+                    <input type="number" step="0.01" x-model="newMovement.quantity" required>
+                </div>
+                <div class="form-group">
+                    <label>Описание</label>
+                    <textarea x-model="newMovement.description"></textarea>
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Создать</button>
+                    <button type="button" class="btn" @click="showMovementModal = false">Отмена</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+function inventoryData() {
+    return {
+        activeTab: 'ingredients',
+        ingredients: [],
+        batches: [],
+        movements: [],
+        products: [],
+        showIngredientModal: false,
+        showBatchModal: false,
+        showMovementModal: false,
+        batchFilter: { product_id: '' },
+        movementFilter: { ingredient_id: '', start_date: '', end_date: '' },
+        costCalculation: { product_id: '', quantity: 1 },
+        costResult: null,
+        newIngredient: {
+            name: '', unit: 'кг', current_stock: 0, min_stock: 0, price_per_unit: 0
+        },
+        newBatch: {
+            batch_number: '', product_id: '', production_date: '', expiry_date: '', quantity: 0
+        },
+        newMovement: {
+            ingredient_id: '', movement_type: 'income', quantity: 0, description: ''
+        },
+        
+        async init() {
+            await this.loadIngredients();
+            await this.loadBatches();
+            await this.loadMovements();
+            await this.loadProducts();
+        },
+        
+        async loadIngredients() {
+            try {
+                const response = await fetch('/api/inventory/ingredients');
+                this.ingredients = await response.json();
+            } catch (error) {
+                console.error('Ошибка загрузки сырья:', error);
+            }
+        },
+        
+        async loadBatches() {
+            try {
+                const params = new URLSearchParams();
+                if (this.batchFilter.product_id) params.append('product_id', this.batchFilter.product_id);
+                
+                const response = await fetch(`/api/inventory/batches?${params}`);
+                this.batches = await response.json();
+            } catch (error) {
+                console.error('Ошибка загрузки партий:', error);
+            }
+        },
+        
+        async loadExpiringBatches() {
+            try {
+                const response = await fetch('/api/inventory/batches/expiring?days=7');
+                this.batches = await response.json();
+            } catch (error) {
+                console.error('Ошибка загрузки истекающих партий:', error);
+            }
+        },
+        
+        async loadMovements() {
+            try {
+                const params = new URLSearchParams();
+                if (this.movementFilter.ingredient_id) params.append('ingredient_id', this.movementFilter.ingredient_id);
+                if (this.movementFilter.start_date) params.append('start_date', this.movementFilter.start_date);
+                if (this.movementFilter.end_date) params.append('end_date', this.movementFilter.end_date);
+                
+                const response = await fetch(`/api/inventory/stock-movements?${params}`);
+                this.movements = await response.json();
+            } catch (error) {
+                console.error('Ошибка загрузки движений:', error);
+            }
+        },
+        
+        async loadProducts() {
+            try {
+                const response = await fetch('/api/products/');
+                this.products = await response.json();
+            } catch (error) {
+                console.error('Ошибка загрузки товаров:', error);
+            }
+        },
+        
+        async createIngredient() {
+            try {
+                const response = await fetch('/api/inventory/ingredients', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(this.newIngredient)
+                });
+                
+                if (response.ok) {
+                    this.showIngredientModal = false;
+                    this.newIngredient = { name: '', unit: 'кг', current_stock: 0, min_stock: 0, price_per_unit: 0 };
+                    await this.loadIngredients();
+                } else {
+                    const error = await response.json();
+                    alert('Ошибка: ' + (error.detail || 'Не удалось создать сырьё'));
+                }
+            } catch (error) {
+                console.error('Ошибка создания сырья:', error);
+                alert('Ошибка создания сырья');
+            }
+        },
+        
+        async createBatch() {
+            try {
+                const batchData = {
+                    ...this.newBatch,
+                    production_date: new Date(this.newBatch.production_date).toISOString(),
+                    expiry_date: new Date(this.newBatch.expiry_date).toISOString()
+                };
+                
+                const response = await fetch('/api/inventory/batches', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(batchData)
+                });
+                
+                if (response.ok) {
+                    this.showBatchModal = false;
+                    this.newBatch = { batch_number: '', product_id: '', production_date: '', expiry_date: '', quantity: 0 };
+                    await this.loadBatches();
+                } else {
+                    const error = await response.json();
+                    alert('Ошибка: ' + (error.detail || 'Не удалось создать партию'));
+                }
+            } catch (error) {
+                console.error('Ошибка создания партии:', error);
+                alert('Ошибка создания партии');
+            }
+        },
+        
+        async createMovement() {
+            try {
+                const response = await fetch('/api/inventory/stock-movements', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(this.newMovement)
+                });
+                
+                if (response.ok) {
+                    this.showMovementModal = false;
+                    this.newMovement = { ingredient_id: '', movement_type: 'income', quantity: 0, description: '' };
+                    await this.loadMovements();
+                    await this.loadIngredients();
+                } else {
+                    const error = await response.json();
+                    alert('Ошибка: ' + (error.detail || 'Не удалось создать движение'));
+                }
+            } catch (error) {
+                console.error('Ошибка создания движения:', error);
+                alert('Ошибка создания движения');
+            }
+        },
+        
+        async calculateCost(productId = null, batchId = null) {
+            if (!productId) productId = this.costCalculation.product_id;
+            if (!productId) return;
+            
+            try {
+                const params = new URLSearchParams();
+                params.append('quantity', this.costCalculation.quantity || 1);
+                if (batchId) params.append('batch_id', batchId);
+                
+                const response = await fetch(`/api/inventory/cost-calculation/${productId}?${params}`);
+                if (response.ok) {
+                    this.costResult = await response.json();
+                }
+            } catch (error) {
+                console.error('Ошибка расчёта себестоимости:', error);
+            }
+        },
+        
+        viewIngredient(id) {
+            console.log('Просмотр сырья:', id);
+        },
+        
+        formatCurrency(amount) {
+            return new Intl.NumberFormat('ru-RU', {
+                style: 'currency',
+                currency: 'RUB',
+                minimumFractionDigits: 0
+            }).format(amount).replace('RUB', '₽');
+        },
+        
+        formatDate(dateStr) {
+            if (!dateStr) return '-';
+            const date = new Date(dateStr);
+            return date.toLocaleDateString('ru-RU');
+        },
+        
+        isExpiring(expiryDate) {
+            const expiry = new Date(expiryDate);
+            const daysLeft = (expiry - new Date()) / (1000 * 60 * 60 * 24);
+            return daysLeft <= 7 && daysLeft >= 0;
+        },
+        
+        getMovementTypeName(type) {
+            const names = {
+                'income': 'Приход',
+                'outgo': 'Списание',
+                'adjustment': 'Корректировка'
+            };
+            return names[type] || type;
+        }
+    }
+}
+</script>
+
+<style>
+.low-stock {
+    background-color: #fff3cd;
+}
+
+.expiring {
+    background-color: #f8d7da;
+}
+</style>
+{% endblock %}
+
+
+
